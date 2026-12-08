@@ -37,6 +37,7 @@ public class LimbsMod implements ModInitializer {
     public static final AttachmentType<Integer> LOST = AttachmentRegistry.<Integer>builder()
             .persistent(Codec.INT).copyOnDeath().buildAndRegister(Identifier.of("limbs", "lost"));
     public static final Map<Integer, Integer> CLIENT = new ConcurrentHashMap<>();
+    public static final Map<Integer, String> CLIENT_IMPLANTS = new ConcurrentHashMap<>();
     private static final String[] NAMES = {"Левая рука", "Правая рука", "Левая нога", "Правая нога"};
     private static final String[] JOKES = {
             "%s потерял часть себя. Буквально.",
@@ -55,6 +56,7 @@ public class LimbsMod implements ModInitializer {
     public void onInitialize() {
         Cyber.register();
         PayloadTypeRegistry.playS2C().register(LimbsPayload.ID, LimbsPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(GhostPayload.ID, GhostPayload.CODEC);
 
         ServerPlayerEvents.AFTER_RESPAWN.register((old, p, alive) -> {
             if (!alive) loseLimb(old, p);
@@ -66,7 +68,8 @@ public class LimbsMod implements ModInitializer {
                 tick(p);
                 if (server.getTicks() % 10 == 0)
                     for (ServerPlayerEntity viewer : all)
-                        ServerPlayNetworking.send(viewer, new LimbsPayload(p.getId(), mask(p)));
+                        ServerPlayNetworking.send(viewer, new LimbsPayload(p.getId(), mask(p),
+                                String.join(",", Cyber.get(p))));
             }
         });
 

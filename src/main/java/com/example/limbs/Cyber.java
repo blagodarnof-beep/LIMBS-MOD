@@ -14,6 +14,10 @@ import net.minecraft.entity.effect.*;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.item.*;
 import net.minecraft.registry.entry.RegistryEntry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.network.packet.s2c.play.SubtitleS2CPacket;
+import net.minecraft.network.packet.s2c.play.TitleFadeS2CPacket;
+import net.minecraft.network.packet.s2c.play.TitleS2CPacket;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.sound.SoundEvents;
@@ -53,6 +57,25 @@ public class Cyber {
 
     private static final Map<UUID, Integer> timer = new HashMap<>();
     private static final Map<UUID, List<MobEntity>> hunters = new HashMap<>();
+    private static final Map<UUID, Boolean> smasherFight = new HashMap<>();
+    private static final Map<UUID, Ghost> ghosts = new HashMap<>();
+    private static final Map<UUID, Integer> farewell = new HashMap<>();
+
+    // призрак-галлюцинация (виден только самому игроку)
+    private static class Ghost { double x, y, z; float yaw; int wave; }
+
+    private static final String[] GHOST_EARLY = {
+            "Слышишь? Это не ветер. Это чип у тебя в голове.",
+            "Ты уже не помнишь, где ты, а где железо.",
+            "Посмотри на свои руки. Они ещё твои?",
+            "Давай, поставь ещё один. Тебе ведь всегда мало.",
+            "Холод в позвоночнике. Это они. Они уже идут."};
+    private static final String[] GHOST_LATE = {
+            "Не оглядывайся. Я рядом. Я всегда рядом.",
+            "Выживает не тот, кто прав. Выживает тот, кто бьёт первым.",
+            "Каждый удар отнимает у тебя кусок. А ты думал, это бесплатно?",
+            "Быстрее. Ты всегда был быстрее их. Всегда.",
+            "Если упадёшь, никто не вспомнит, каким ты был."};
 
     static List<String> get(ServerPlayerEntity p) { return p.getAttachedOrElse(IMPLANTS, List.of()); }
 
@@ -135,6 +158,7 @@ public class Cyber {
     }
 
     private static void tick(ServerPlayerEntity p) {
+        ghostTick(p);
         Map<RegistryEntry<EntityAttribute>, Double> sum = new HashMap<>();
         ALL.values().forEach(i -> i.bonuses.forEach(x -> sum.put(x.attr, 0.0)));
         for (String s : get(p)) {
@@ -168,6 +192,8 @@ public class Cyber {
             if (list.stream().noneMatch(Entity::isAlive)) {
                 hunters.remove(p.getUuid());
                 timer.put(p.getUuid(), -6000);
+                if (list.stream().anyMatch(m -> m.isDead()))
+                    victory(p, smasherFight.getOrDefault(p.getUuid(), false));
             }
         }
     }
@@ -200,7 +226,104 @@ public class Cyber {
             list.add(m);
         }
         hunters.put(p.getUuid(), list);
+        smasherFight.put(p.getUuid(), smasher);
+        Ghost gh = ghosts.get(p.getUuid());
+        if (gh != null) ghostSay(p, gh, smasher ? "Смэшер. Говорят, он тоже был человеком. Как и ты." : "МаксТак. Копы, которых никто не звал. Не смотри им в глаза.");
         p.server.getPlayerManager().broadcast(Text.literal(smasher
                 ? "Адам Смэшер: «Ну что, кусок мяса?»" : "МакСтак прибыл. Руки вверх! Ну, те, что остались."), false);
+    }
+
+    private static void ghostSay(ServerPlayerEntity p, Ghost g, String line) {
+        g.wave = 50;
+        p.sendMessage(Text.literal("<Призрак> " + line).formatted(Formatting.DARK_AQUA, Formatting.ITALIC));
+        LimbsMod.sound(p, SoundEvents.ENTITY_VEX_AMBIENT);
+    }
+
+    private static void placeGhost(ServerPlayerEntity p, Ghost g) {
+        double r = Math.toRadians(p.getYaw());
+        g.x = p.getX() - Math.sin(r) * 7;
+        g.z = p.getZ() + Math.cos(r) * 7;
+        g.y = p.getY();
+    }
+
+    // призрак появляется через секунду после начала психоза и ходит за игроком
+    private static void ghostTick(ServerPlayerEntity p) {
+        UUID id = p.getUuid();
+        Integer n = timer.get(id);
+        Integer bye = farewell.get(id);
+        boolean want = p.isAlive() && ((n != null && n >= 20) || bye != null);
+        Ghost g = ghosts.get(id);
+        if (!want) {
+            if (g != null) {
+                ghosts.remove(id);
+                ServerPlayNetworking.send(p, new GhostPayload(-1, 0, 0, 0, 0));
+            }
+            return;
+        }
+        if (bye != null) {
+            if (bye <= 1) farewell.remove(id); else farewell.put(id, bye - 1);
+        }
+        if (g == null) {
+            g = new Ghost();
+            placeGhost(p, g);
+            ghosts.put(id, g);
+            ghostSay(p, g, "Эй. Я здесь. Не оборачивайся, просто слушай.");
+        }
+        double dx = p.getX() - g.x, dz = p.getZ() - g.z;
+        double dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist > 16) placeGhost(p, g);
+        else if (dist > 4.5) { g.x += dx / dist * 0.07; g.z += dz / dist * 0.07; }
+        g.y += (p.getY() - g.y) * 0.2;
+        g.yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
+        if (g.wave > 0) g.wave--;
+
+        if (n != null && n > 25 && n % 100 == 60) {
+            String[] pool = n < 200 ? GHOST_EARLY : GHOST_LATE;
+            ghostSay(p, g, pool[p.getRandom().nextInt(pool.length)]);
+        }
+        ServerPlayNetworking.send(p, new GhostPayload(g.wave > 0 ? 2 : 1, g.x, g.y, g.z, g.yaw));
+    }
+
+    // охотников убили: психоз подавлен
+    private static void victory(ServerPlayerEntity p, boolean smasher) {
+        p.networkHandler.sendPacket(new TitleFadeS2CPacket(10, 70, 20));
+        p.networkHandler.sendPacket(new SubtitleS2CPacket(Text.literal(smasher
+                ? "Смэшер разобран на запчасти" : "МаксТак больше не выходит на связь").formatted(Formatting.GRAY)));
+        p.networkHandler.sendPacket(new TitleS2CPacket(
+                Text.literal("ПСИХОЗ ПОДАВЛЕН").formatted(Formatting.AQUA, Formatting.BOLD)));
+
+        LightningEntity bolt = EntityType.LIGHTNING_BOLT.create(p.getServerWorld());
+        if (bolt != null) {
+            bolt.refreshPositionAndAngles(p.getX(), p.getY(), p.getZ(), 0, 0);
+            bolt.setCosmetic(true);
+            p.getServerWorld().spawnEntity(bolt);
+        }
+        LimbsMod.sound(p, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE);
+
+        p.removeStatusEffect(StatusEffects.NAUSEA);
+        p.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, 200, 1));
+        p.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 400, 0));
+        p.addStatusEffect(new StatusEffectInstance(StatusEffects.STRENGTH, 1200, 0));
+        if (smasher) {
+            p.giveItemStack(new ItemStack(Items.NETHERITE_INGOT, 2));
+            p.giveItemStack(new ItemStack(Items.ENCHANTED_GOLDEN_APPLE, 1));
+            p.addExperience(600);
+        } else {
+            p.giveItemStack(new ItemStack(Items.DIAMOND, 5));
+            p.giveItemStack(new ItemStack(Items.GOLDEN_APPLE, 2));
+            p.addExperience(300);
+        }
+
+        p.server.getPlayerManager().broadcast(Text.literal(p.getName().getString()
+                + (smasher ? " выжил в киберпсихозе и разобрал Адама Смэшера. Легенда Найт-Сити!"
+                : " выжил в киберпсихозе и уложил МаксТак. Легенда Найт-Сити!")).formatted(Formatting.GOLD), false);
+        p.sendMessage(Text.literal("Награда получена. Передышка 5 минут: потом психоз вернётся. "
+                + "Хочешь покоя: /implant remove.").formatted(Formatting.GRAY));
+
+        Ghost g = ghosts.get(p.getUuid());
+        if (g != null) {
+            ghostSay(p, g, "...Ты справился. Но я никуда не ухожу. Увидимся, когда поставишь следующий.");
+            farewell.put(p.getUuid(), 100);
+        }
     }
 }
