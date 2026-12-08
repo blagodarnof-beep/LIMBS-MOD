@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "limbs",
+  "version": "2.0.0",
+  "name": "Отвалилось!",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.example.limbs.LimbsMod"],
+    "client": ["com.example.limbs.LimbsClient"]
+  },
+  "mixins": ["limbs.mixins.json"],
+  "depends": { "minecraft": "1.21.1", "fabric-api": "*", "java": ">=21" }
+}
