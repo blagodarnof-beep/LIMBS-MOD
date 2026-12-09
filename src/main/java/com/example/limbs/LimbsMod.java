@@ -54,6 +54,8 @@ public class LimbsMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        ModEntities.register();
+        ModItems.register();
         Cyber.register();
         PayloadTypeRegistry.playS2C().register(LimbsPayload.ID, LimbsPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(GhostPayload.ID, GhostPayload.CODEC);
@@ -96,7 +98,7 @@ public class LimbsMod implements ModInitializer {
                     {
                         p.setAttached(LOST, 0);
                         p.setAttached(Cyber.IMPLANTS, List.of());
-                        Cyber.calm(p.getUuid());
+                        Cyber.reset(p);
                     }
                     return 1;
                 })));
